@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from langchain_chroma import Chroma
-from langchain_community.document_loaders import UnstructuredFileLoader
+from langchain_community.document_loaders import TextLoader, UnstructuredFileLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from .config import settings
@@ -46,6 +46,25 @@ def _reset_collections() -> List[str]:
     return removed
 
 
+# File extensions that can be read as plain UTF-8 text. We keep this short
+# and explicit so the fast TextLoader path is used for the common cases.
+_PLAIN_TEXT_SUFFIXES = {".txt", ".md", ".markdown", ".rst", ".log", ".csv", ".json", ".yaml", ".yml"}
+
+
+def _loader_for(path: Path):
+    """Return the most appropriate loader for ``path``.
+
+    Plain-text / markdown files use ``TextLoader`` so we avoid the
+    ``unstructured`` partitioners entirely -- those have heavy optional
+    dependencies (NLTK data, libmagic, etc.) that fail silently in locked-down
+    environments such as Hugging Face Spaces. Binary/structured formats
+    (PDF / DOCX / HTML / ...) still go through ``UnstructuredFileLoader``.
+    """
+    if path.suffix.lower() in _PLAIN_TEXT_SUFFIXES:
+        return TextLoader(str(path), encoding="utf-8", autodetect_encoding=True)
+    return UnstructuredFileLoader(str(path))
+
+
 def _load_documents(folder: Path):
     """Load every file under ``folder``, logging any file that fails to parse.
 
@@ -65,7 +84,7 @@ def _load_documents(folder: Path):
     docs = []
     for path in candidates:
         try:
-            loader = UnstructuredFileLoader(str(path))
+            loader = _loader_for(path)
             docs.extend(loader.load())
         except Exception as exc:
             logger.warning("Failed to parse %s: %s", path.name, exc)

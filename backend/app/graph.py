@@ -115,7 +115,7 @@ Rules:
 Examples:
 - "What products are available?" -> product_agent
 - "What is your return policy and warranty?" -> policy_agent
-- "What iPhones do you have and can I return them after 14 days?" -> product_agent, policy_agent
+- "What Dell laptops do you have and can I return them after 14 days?" -> product_agent, policy_agent
 - "What products are available, what is the return policy, and how do I fix overheating?" -> product_agent, policy_agent, tech_agent
 - "Tell me the latest AI trends in 2026" -> general_agent
 """.strip()

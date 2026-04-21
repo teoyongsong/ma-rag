@@ -70,10 +70,10 @@ def ensure_sample_docs() -> bool:
 
     samples = {
         "products.txt": (
-            "Apple Store Product Notes\n"
-            "- iPhone 16 is available in 128GB, 256GB, and 512GB versions.\n"
-            "- MacBook Air is designed for light and portable productivity.\n"
-            "- AirPods Pro supports active noise cancellation.\n"
+            "Dell Store Product Notes\n"
+            "- Dell XPS 15 is available with 16GB, 32GB, and 64GB RAM configurations.\n"
+            "- Dell Inspiron is designed for everyday productivity and home use.\n"
+            "- Dell Alienware laptops are built for high-performance gaming.\n"
             "- The store may launch promotional bundles during festive periods.\n"
         ),
         "policies.txt": (
@@ -85,10 +85,10 @@ def ensure_sample_docs() -> bool:
         ),
         "tech.txt": (
             "Technical Support Notes\n"
-            "- If an iPhone overheats, remove the case and stop charging temporarily.\n"
+            "- If a Dell laptop overheats, clean the vents and avoid blocking airflow.\n"
             "- Restarting a device can solve many temporary software issues.\n"
-            "- Keep iOS updated for the latest security patches.\n"
-            "- Back up your phone before major updates.\n"
+            "- Keep Windows and Dell drivers updated for the latest security patches.\n"
+            "- Back up your laptop before major updates.\n"
         ),
     }
     for name, content in samples.items():

@@ -12,9 +12,12 @@ short_description: Multi-agent RAG chat over Dell product / policy / tech docs
 
 # LangGraph Multi-Agent RAG — Mobile Web App
 
-A mobile-responsive web app that turns the **LangGraph collaborative multi-agent
-notebook** (planner → product / policy / tech / general specialists with RAG +
-DuckDuckGo → synthesizer) into a production-style chat application.
+A mobile-responsive chat app that turns a LangGraph collaborative multi-agent
+pipeline (planner → product / policy / tech / general specialists with RAG +
+DuckDuckGo → synthesizer) into a production-style web application. The
+bundled knowledge base is a set of **Dell laptop product / policy / tech
+support documents**, but the ingestion pipeline is generic — swap the files
+in `data/source/` to retarget the app to any domain.
 
 - **Backend:** FastAPI + LangGraph + LangChain + Chroma + Groq LLM
 - **Frontend:** Mobile-first responsive HTML + Tailwind (CDN) + vanilla JS
@@ -23,8 +26,10 @@ DuckDuckGo → synthesizer) into a production-style chat application.
   - Per-domain RAG collections (`product`, `policy`, `tech`, `general`)
   - DuckDuckGo search tool for fresh external info
   - Final synthesizer merges specialist answers
-  - Collapsible **Planner Trace** and **Specialist Outputs** in the UI (for teaching/demo)
+  - Collapsible **Planner Trace** and **Specialist Outputs** in the UI
   - File upload endpoint to extend the knowledge base at runtime
+  - Single-container deploy (Docker) with Hugging Face Spaces / Cloud Run /
+    Render / Railway recipes in [`DEPLOY.md`](./DEPLOY.md)
 
 ## Project layout
 
@@ -45,7 +50,12 @@ DuckDuckGo → synthesizer) into a production-style chat application.
 │   └── styles.css
 ├── data/
 │   ├── source/             # drop your .txt/.md/.pdf/.docx here
-│   └── chroma/             # persistent vector store
+│   └── chroma/             # persistent vector store (gitignored)
+├── scripts/
+│   └── push-to-hf.sh       # deploy to a Hugging Face Space
+├── Dockerfile
+├── docker-compose.yml
+├── DEPLOY.md               # per-platform deploy recipes
 ├── .env.example
 └── run.sh
 ```
@@ -127,14 +137,37 @@ Name your uploaded files accordingly to keep specialists sharp.
 
 ## Deployment
 
-For production deploys (Docker, Fly.io, Cloud Run, Render, Railway, or a plain
-VPS), see **[DEPLOY.md](./DEPLOY.md)**. TL;DR for any Docker host:
+For production deploys (Docker, Hugging Face Spaces, Cloud Run, Render,
+Railway, or a plain VPS), see **[DEPLOY.md](./DEPLOY.md)**. TL;DR for any
+Docker host:
 
 ```bash
 cp .env.example .env    # set GROQ_API_KEY=gsk_...
 docker compose up -d --build
 curl -X POST http://localhost:8000/api/ingest
 ```
+
+### Hugging Face Spaces
+
+This repo is Spaces-ready — the YAML frontmatter at the top of this README
+configures it as a Docker Space on port 8000. A helper script handles the
+one-off push:
+
+```bash
+# 1. Create an empty Docker Space at https://huggingface.co/new-space
+# 2. In the Space's Settings → Variables and secrets, add:
+#      Secret: GROQ_API_KEY = gsk_...
+# 3. Push the code:
+HF_USER=your_hf_username \
+HF_SPACE=your_space_name \
+HF_TOKEN=hf_your_write_token \
+  ./scripts/push-to-hf.sh
+```
+
+The first build takes ~5–8 minutes (it pre-downloads the embedding model into
+the image). After it's "Running", the first request triggers auto-ingest of
+the documents in `data/source/` (~30 s) before answering. Subsequent deploys
+are just a regular `git push hf HEAD:main`.
 
 ## Extending
 

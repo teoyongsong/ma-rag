@@ -5,5 +5,3 @@ __pycache__/
 data/chroma/
 .DS_Store
 node_modules/
-.fly/
-.fly-home/

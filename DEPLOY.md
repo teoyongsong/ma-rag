@@ -10,8 +10,10 @@ Everything ships as one Docker image, so it runs the same way on any platform.
 - Your `data/source/` files (re-indexed on first boot)
 - The static frontend under `/`
 
-Persistent state lives in a single directory: **`/data/chroma`** — mount a
-volume there so the vector DB survives redeploys.
+Persistent state lives in a single directory: **`/home/user/app/data/chroma`**
+— mount a volume there so the vector DB survives redeploys. (The path is
+baked into the image by the `Dockerfile`; override it with the
+`CHROMA_DB_PATH` env var if you prefer a different mount point.)
 
 ## Required runtime secrets
 
@@ -20,7 +22,7 @@ volume there so the vector DB survives redeploys.
 | `GROQ_API_KEY`    | yes      | `gsk_...` from https://console.groq.com/keys       |
 | `GROQ_MODEL`      | no       | defaults to `openai/gpt-oss-120b`                  |
 | `CORS_ORIGINS`    | no       | comma-separated origins; `*` for open              |
-| `CHROMA_DB_PATH`  | no       | image default: `/data/chroma` (mount volume here)  |
+| `CHROMA_DB_PATH`  | no       | image default: `/home/user/app/data/chroma`        |
 
 Minimum recommended VM: **1 GB RAM, 1 vCPU**. The embedding model alone is
 ~420 MB resident.
@@ -58,28 +60,30 @@ yourdomain.com {
 
 ---
 
-## Option 2 — Fly.io (recommended for a hobby deploy)
+## Option 2 — Hugging Face Spaces (free, zero-ops)
 
-Global edge, free HTTPS, auto-sleep when idle, simple CLI.
+The repo's top-level `README.md` has HF Spaces frontmatter, so pushing this
+repo to a Space builds it as a Docker Space on port 8000.
 
 ```bash
-# once
-brew install flyctl      # or: curl -L https://fly.io/install.sh | sh
-fly auth login
-
-# from project root
-fly launch --no-deploy --copy-config   # keeps the fly.toml in this repo
-fly secrets set GROQ_API_KEY=gsk_your_real_key_here
-fly volumes create chroma_data --size 1 --region iad
-fly deploy
-
-# ingest after first boot
-curl -X POST https://<your-app>.fly.dev/api/ingest
+# 1. Create an empty Docker Space at https://huggingface.co/new-space
+#    (SDK: Docker, Hardware: CPU basic is enough)
+# 2. In the Space's Settings → Variables and secrets:
+#      Secret: GROQ_API_KEY = gsk_...
+# 3. Push the code:
+HF_USER=your_hf_username \
+HF_SPACE=your_space_name \
+HF_TOKEN=hf_your_write_token \
+  ./scripts/push-to-hf.sh
 ```
 
-Edit `app = "..."` in `fly.toml` to a globally-unique name before the first
-`fly launch`. `auto_stop_machines = "stop"` makes the VM sleep when idle so
-you pay ~nothing while no one is using it; cold start is a few seconds.
+Notes:
+- First build is ~5–8 minutes (it pre-downloads the embedding model).
+- Auto-ingest runs on the first request after boot (~30 s).
+- Spaces do **not** support persistent volumes on the free tier, so Chroma
+  rebuilds from `data/source/` each cold start. This is fine because the
+  corpus is small and re-ingest is fast.
+- Subsequent deploys are just `git push hf HEAD:main`.
 
 ---
 
@@ -116,20 +120,20 @@ gcloud run deploy langgraph-rag \
 ```
 
 For persistent Chroma on Cloud Run, either (a) add a GCS volume mount
-(`--add-volume` + `--add-volume-mount`) pointing at `/data/chroma`, or (b)
+(`--add-volume` + `--add-volume-mount`) pointing at `/home/user/app/data/chroma`, or (b)
 swap Chroma for a managed vector DB.
 
 ---
 
 ## Option 4 — Render / Railway
 
-Both work almost identically to Fly but with a UI instead of a CLI.
+Both give you a managed container host with a UI instead of a CLI.
 
 **Render**
 1. New -> Web Service -> connect your repo
 2. Runtime: **Docker**
 3. Instance type: **Standard** (2 GB) — the free 512 MB tier will OOM
-4. Add a **Disk**: mount path `/data/chroma`, size 1 GB
+4. Add a **Disk**: mount path `/home/user/app/data/chroma`, size 1 GB
 5. Env vars: `GROQ_API_KEY=gsk_...`
 6. Health check path: `/api/health`
 
@@ -137,7 +141,7 @@ Both work almost identically to Fly but with a UI instead of a CLI.
 1. New Project -> Deploy from GitHub -> pick this repo
 2. Railway autodetects the `Dockerfile`
 3. Variables: `GROQ_API_KEY=gsk_...`
-4. Add a **Volume** mounted at `/data/chroma`
+4. Add a **Volume** mounted at `/home/user/app/data/chroma`
 5. Hit the generated `*.up.railway.app` URL
 
 ---
@@ -150,7 +154,7 @@ Both work almost identically to Fly but with a UI instead of a CLI.
 - [ ] HTTPS is enforced (platform-provided or Caddy/Nginx)
 - [ ] `GROQ_API_KEY` is stored in platform secrets, **not** in a committed `.env`
 - [ ] `CORS_ORIGINS` is set to your real domain(s) instead of `*`
-- [ ] Volume backup for `/data/chroma` if the content matters
+- [ ] Volume backup for `/home/user/app/data/chroma` if the content matters
 
 ## Scaling notes
 

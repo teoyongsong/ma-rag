@@ -35,11 +35,6 @@ if [ ! -d .git ]; then
   git init -b main
 fi
 
-# Do NOT commit the .env file or local flyctl/venv.
-if ! grep -qE '^\.fly/$'           .gitignore 2>/dev/null; then echo '.fly/'        >> .gitignore; fi
-if ! grep -qE '^\.fly-home/$'      .gitignore 2>/dev/null; then echo '.fly-home/'   >> .gitignore; fi
-if ! grep -qE '^data/chroma/$'     .gitignore 2>/dev/null; then echo 'data/chroma/' >> .gitignore; fi
-
 step "Configuring Hugging Face remote"
 git remote remove hf 2>/dev/null || true
 git remote add hf "$REMOTE_URL"

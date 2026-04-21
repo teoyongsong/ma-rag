@@ -1,19 +1,19 @@
 """Document ingestion: classify into domain collections, chunk, and index."""
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from typing import Dict, List
 
 from langchain_chroma import Chroma
-from langchain_community.document_loaders import (
-    DirectoryLoader,
-    UnstructuredFileLoader,
-)
+from langchain_community.document_loaders import UnstructuredFileLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from .config import settings
 from .llm import get_chroma_client, get_embeddings
+
+logger = logging.getLogger("app.ingest")
 
 COLLECTIONS = [
     "product_collection",
@@ -47,17 +47,29 @@ def _reset_collections() -> List[str]:
 
 
 def _load_documents(folder: Path):
+    """Load every file under ``folder``, logging any file that fails to parse.
+
+    We intentionally do NOT use ``silent_errors=True`` here -- a silent failure
+    produces an empty knowledge base at runtime (e.g. when an optional parser
+    dependency is missing) and is very hard to diagnose later.
+    """
     if not folder.exists():
         return []
-    loader = DirectoryLoader(
-        str(folder),
-        glob="**/*",
-        loader_cls=UnstructuredFileLoader,
-        show_progress=False,
-        use_multithreading=False,
-        silent_errors=True,
-    )
-    return loader.load()
+
+    candidates = [
+        folder / name
+        for name in sorted(os.listdir(folder))
+        if not name.startswith(".") and (folder / name).is_file()
+    ]
+
+    docs = []
+    for path in candidates:
+        try:
+            loader = UnstructuredFileLoader(str(path))
+            docs.extend(loader.load())
+        except Exception as exc:
+            logger.warning("Failed to parse %s: %s", path.name, exc)
+    return docs
 
 
 def ensure_sample_docs() -> bool:
@@ -108,6 +120,12 @@ def build_knowledge_base(reset: bool = True) -> Dict[str, int]:
 
     docs = _load_documents(settings.SOURCE_DATA_DIR)
     if not docs:
+        logger.warning(
+            "No documents were parsed from %s. If the folder contains files, "
+            "a parser dependency may be missing (e.g. `unstructured[md]` for "
+            "Markdown).",
+            settings.SOURCE_DATA_DIR,
+        )
         return {name: 0 for name in COLLECTIONS}
 
     splitter = RecursiveCharacterTextSplitter(
@@ -142,10 +160,15 @@ def build_knowledge_base(reset: bool = True) -> Dict[str, int]:
         )
         results[name] = len(chunk_list)
 
+    logger.info(
+        "Ingestion complete: %s",
+        ", ".join(f"{k}={v}" for k, v in results.items()),
+    )
     return results
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     summary = build_knowledge_base(reset=True)
     print("Ingestion complete:")
     for k, v in summary.items():

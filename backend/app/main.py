@@ -49,7 +49,17 @@ async def lifespan(_app: FastAPI):
             if _chroma_is_empty():
                 logger.info("Chroma is empty; auto-ingesting knowledge base...")
                 summary = build_knowledge_base(reset=False)
-                logger.info("Auto-ingest complete: %s", summary)
+                total = sum(summary.values())
+                pretty = ", ".join(f"{k}={v}" for k, v in summary.items())
+                if total == 0:
+                    logger.warning(
+                        "Auto-ingest produced 0 chunks (%s). Check that "
+                        "source docs exist and that all required parser "
+                        "dependencies are installed.",
+                        pretty,
+                    )
+                else:
+                    logger.info("Auto-ingest complete: %s", pretty)
             else:
                 logger.info("Chroma already populated; skipping auto-ingest.")
         except Exception as exc:

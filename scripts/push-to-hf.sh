@@ -8,15 +8,18 @@
 #   3. Create an empty Space:
 #        https://huggingface.co/new-space
 #        - Owner:  your HF username
-#        - Name:   ma-rag  (or anything you like)
+#        - Name:   langgraph-multi-agent-rag (or anything you like)
 #        - SDK:    Docker
 #        - Hardware: CPU basic (free)
 #        - Visibility: Public (or Private if you prefer)
-#   4. In that Space's "Settings -> Variables and secrets" add:
-#        Secret:  GROQ_API_KEY = gsk_...
+#   4. In that Space's "Settings → Variables and secrets" add:
+#        Secret: GROQ_API_KEY = gsk_...
 #
 # Then run:
-#   HF_USER=your_hf_username HF_SPACE=ma-rag HF_TOKEN=hf_xxx ./scripts/push-to-hf.sh
+#   HF_USER=your_hf_username \
+#   HF_SPACE=langgraph-multi-agent-rag \
+#   HF_TOKEN=hf_xxx \
+#     ./scripts/push-to-hf.sh
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -45,7 +48,7 @@ git add -A
 if git diff --cached --quiet; then
   echo "No changes to commit."
 else
-  git commit -m "Deploy: multi-agent RAG chat to Hugging Face Spaces"
+  git commit -m "Deploy: LangGraph multi-agent RAG with ML reranker + NLI guardrail"
 fi
 
 step "Pushing to Hugging Face Space (this also triggers the Docker build)"
@@ -61,9 +64,14 @@ Pushed successfully.
 Build logs:  ${PUBLIC_URL} (click "Logs" tab)
 Live app:    https://${HF_USER}-${HF_SPACE}.hf.space
 
-The first build takes ~5-8 minutes (it pre-downloads the embedding model into
-the image). After it's "Running", the first request triggers auto-ingest of
-the Dell docs (~30 seconds) before answering.
+The first build takes ~5-8 minutes (it pre-downloads the embedding model,
+reranker, and NLI model into the image). After it's "Running", the first
+request triggers auto-ingest of the Dell docs (~30 seconds) before answering.
+
+The app now includes:
+- Embedding-based intent classifier (faster planner)
+- Cross-encoder reranker on all RAG tools
+- NLI entailment check for the Policy Agent
 
 Make sure you added the GROQ_API_KEY secret in:
    ${PUBLIC_URL}/settings

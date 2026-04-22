@@ -22,10 +22,15 @@ in `data/source/` to retarget the app to any domain.
 - **Backend:** FastAPI + LangGraph + LangChain + Chroma + Groq LLM
 - **Frontend:** Mobile-first responsive HTML + Tailwind (CDN) + vanilla JS
 - **Features:**
-  - Planner picks one or more specialist agents for a single question
+  - **Embedding-based intent planner** picks one or more specialist agents
+    for a single question (with LLM planner as low-confidence fallback)
   - Per-domain RAG collections (`product`, `policy`, `tech`, `general`)
+  - **Cross-encoder reranker** re-orders RAG candidates for higher precision
+  - **NLI entailment check** (`policy_entailment_check`) verifies the Policy
+    Agent's drafted answer against the extracted verbatim clause
+  - `policy_clause_extract` returns the verbatim policy clause as evidence
   - DuckDuckGo search tool for fresh external info
-  - Final synthesizer merges specialist answers
+  - Final synthesizer merges specialist answers and preserves evidence blocks
   - Collapsible **Planner Trace** and **Specialist Outputs** in the UI
   - File upload endpoint to extend the knowledge base at runtime
   - Single-container deploy (Docker) with Hugging Face Spaces / Cloud Run /
@@ -114,6 +119,21 @@ All settings live in `.env` (see `.env.example`). Key ones:
 - `SOURCE_DATA_DIR`, `CHROMA_DB_PATH` — override storage locations
 - `CHUNK_SIZE`, `CHUNK_OVERLAP` — splitter tuning
 
+ML helper-model settings:
+
+- `RERANKER_MODEL` — cross-encoder used to rerank RAG candidates
+  (default `cross-encoder/ms-marco-MiniLM-L-6-v2`, ~80 MB)
+- `RERANK_ENABLED` (default `true`), `RERANK_CANDIDATES` (default `20`),
+  `RERANK_TOP_N` (default `3`)
+- `NLI_MODEL` — NLI cross-encoder powering `policy_entailment_check`
+  (default `cross-encoder/nli-MiniLM2-L6-H768`, ~90 MB)
+- `USE_ML_PLANNER` (default `true`) — use the embedding-based intent
+  classifier; falls back to the LLM planner when confidence is low
+- `INTENT_MARGIN` (default `0.08`) — extra agents within this similarity
+  margin of the top score are also selected (multi-label routing)
+- `INTENT_MIN_CONFIDENCE` (default `0.20`) — if the top agent's cosine
+  score falls below this, the LLM planner is used instead
+
 ## How document classification works
 
 Files are routed into a specialist collection by **filename keyword**:
@@ -169,8 +189,40 @@ the image). After it's "Running", the first request triggers auto-ingest of
 the documents in `data/source/` (~30 s) before answering. Subsequent deploys
 are just a regular `git push hf HEAD:main`.
 
+## How the ML layer works
+
+Three small ML models run locally (CPU) alongside the main LLM calls:
+
+1. **Intent classifier (planner).** Each agent has a short description that
+   is embedded once at startup with the same `EMBEDDING_MODEL` used for RAG.
+   Every incoming query is embedded and cosine-matched against the agent
+   descriptions. The top-scoring agent is always selected; any other agent
+   whose score is within `INTENT_MARGIN` of the top is also selected
+   (multi-domain routing). If the top score is below
+   `INTENT_MIN_CONFIDENCE`, the system falls back to the LLM planner. Scores
+   and the fallback decision are included in `debug_log`.
+
+2. **Cross-encoder reranker.** Every RAG tool fetches `RERANK_CANDIDATES`
+   documents from Chroma, then a cross-encoder rescates `(query, document)`
+   pairs and keeps the top `RERANK_TOP_N`. Much higher precision than raw
+   vector similarity, ~20 lines of code, no training needed.
+
+3. **NLI entailment check.** `policy_entailment_check(claim, evidence)` runs
+   a 3-class NLI model on the agent's drafted answer vs. the verbatim clause
+   returned by `policy_clause_extract`. The Policy Agent is prompted to
+   revise its answer on `contradiction` / `neutral` and only keep the
+   confident version on `entailment`. The evidence block is preserved
+   verbatim through the synthesizer so the user always sees the underlying
+   clause and its source.
+
+All three models download from Hugging Face Hub on first use and are cached
+afterwards. Every ML step has a graceful fallback (reranker failure →
+original vector order; NLI failure → `neutral`; ML planner failure → LLM
+planner), so the pipeline never hard-fails on a missing model.
+
 ## Extending
 
 The code mirrors the notebook structure so the extensions suggested there
-(memory, confidence scoring, weighted voting, guardrails, more tools) slot in
-cleanly — add new tools to `tools.py`, new nodes/edges in `graph.py`.
+(memory, confidence scoring, weighted voting, more tools, additional
+guardrails) slot in cleanly — add new tools to `tools.py`, new nodes/edges
+in `graph.py`, and register any extra ML models in `llm.py`.

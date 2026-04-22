@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from functools import lru_cache
 
 from langchain_chroma import Chroma
@@ -9,9 +10,38 @@ from langchain_community.tools.ddg_search.tool import DuckDuckGoSearchRun
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
 
-from .llm import get_chroma_client, get_embeddings, get_llm
+from .config import settings
+from .llm import (
+    get_chroma_client,
+    get_embeddings,
+    get_llm,
+    get_nli_model,
+    get_reranker,
+)
 
 logger = logging.getLogger("app.tools")
+
+
+def _rerank(query: str, docs):
+    """Rerank a list of retrieved docs with a cross-encoder. Returns top-N docs.
+
+    Falls back silently to the input order if the reranker is disabled or fails.
+    """
+    if not settings.RERANK_ENABLED or not docs:
+        return docs[: settings.RERANK_TOP_N]
+    reranker = get_reranker()
+    if reranker is None:
+        return docs[: settings.RERANK_TOP_N]
+    try:
+        pairs = [(query, d.page_content) for d in docs]
+        scores = reranker.predict(pairs)
+        ranked = sorted(
+            zip(scores, docs), key=lambda x: float(x[0]), reverse=True
+        )
+        return [d for _, d in ranked[: settings.RERANK_TOP_N]]
+    except Exception:
+        logger.exception("Reranker failed; returning vector-similarity order")
+        return docs[: settings.RERANK_TOP_N]
 
 
 @lru_cache(maxsize=1)
@@ -29,9 +59,12 @@ def make_retrieval_tool(collection_name: str, tool_name: str, description: str):
                 collection_name=collection_name,
                 embedding_function=get_embeddings(),
             )
-            docs = db.similarity_search(query, k=3)
-            if not docs:
+            candidates = db.similarity_search(
+                query, k=settings.RERANK_CANDIDATES
+            )
+            if not candidates:
                 return "No internal documents found."
+            docs = _rerank(query, candidates)
             parts = []
             for i, d in enumerate(docs, start=1):
                 src = d.metadata.get("source_file", "unknown")
@@ -128,6 +161,52 @@ def policy_clause_extract(question: str) -> str:
     if not extracted or extracted.upper().startswith("NO_CLAUSE_FOUND"):
         return "NO_CLAUSE_FOUND"
     return extracted
+
+
+_NLI_LABELS = ["contradiction", "entailment", "neutral"]
+
+
+def _softmax(xs):
+    m = max(xs)
+    exps = [math.exp(x - m) for x in xs]
+    s = sum(exps)
+    return [e / s for e in exps]
+
+
+@tool("policy_entailment_check")
+def policy_entailment_check(claim: str, evidence: str) -> str:
+    """Verify that a drafted policy answer is supported by a retrieved clause.
+
+    Use this AFTER you have both:
+      - `claim`: your drafted answer (or the key factual sentence in it), and
+      - `evidence`: the verbatim clause returned by `policy_clause_extract`.
+
+    The tool runs a Natural Language Inference (NLI) model and returns one of:
+      - "entailment (score=...)"  -> the clause supports the claim, safe to send
+      - "contradiction (score=...)" -> the clause contradicts the claim; REVISE
+      - "neutral (score=...)" -> the clause neither supports nor contradicts;
+         you should retrieve better evidence or soften the claim.
+
+    Always act on a non-entailment result (revise your answer or flag
+    uncertainty) before replying to the user.
+    """
+    if not claim or not evidence:
+        return "neutral (score=0.00) -- missing claim or evidence"
+
+    model = get_nli_model()
+    if model is None:
+        return "neutral (score=0.00) -- NLI model unavailable"
+
+    try:
+        logits = model.predict([(evidence, claim)])
+        vec = list(logits[0]) if hasattr(logits[0], "__iter__") else list(logits)
+        probs = _softmax([float(x) for x in vec])
+        idx = max(range(len(probs)), key=lambda i: probs[i])
+        label = _NLI_LABELS[idx] if idx < len(_NLI_LABELS) else "neutral"
+        return f"{label} (score={probs[idx]:.2f})"
+    except Exception:
+        logger.exception("NLI entailment check failed")
+        return "neutral (score=0.00) -- NLI check error"
 
 
 product_rag_tool = make_retrieval_tool(

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from functools import lru_cache
 from typing import Dict, List, TypedDict
 
@@ -9,11 +10,13 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, StateGraph
 from langgraph.prebuilt import create_react_agent
 
-from .llm import get_llm
+from .config import settings
+from .llm import get_embeddings, get_llm
 from .tools import (
     duckduckgo_search,
     general_rag_tool,
     policy_clause_extract,
+    policy_entailment_check,
     policy_rag_tool,
     product_rag_tool,
     tech_rag_tool,
@@ -77,21 +80,31 @@ def _build_agents():
     )
     policy = create_react_agent(
         llm,
-        tools=[policy_rag_tool, policy_clause_extract, duckduckgo_search],
+        tools=[
+            policy_rag_tool,
+            policy_clause_extract,
+            policy_entailment_check,
+            duckduckgo_search,
+        ],
         prompt=(
             "You are the Policy Agent. Handle return rules, warranty, shipping, "
             "and FAQ. Prefer internal RAG search for company policy. "
             "Use DuckDuckGo only if current external info is required. "
             "If the policy is not found internally, say so clearly.\n\n"
-            "IMPORTANT: After you have an answer, you MUST call the "
-            "`policy_clause_extract` tool with the user's question to pull the "
-            "EXACT verbatim clause from the policy documents. Then end your "
-            "response with an 'Evidence' section that shows that clause "
-            "unchanged (as a block quote) together with its source file, so "
-            "the user can see proof that the answer is correct. If the tool "
-            "returns NO_CLAUSE_FOUND, say explicitly that no matching clause "
-            "was found in the internal policy documents and do not fabricate "
-            "one."
+            "IMPORTANT workflow:\n"
+            "1. Draft your answer from internal policy search.\n"
+            "2. Call `policy_clause_extract` with the user's question to pull "
+            "the EXACT verbatim clause from the policy documents.\n"
+            "3. Call `policy_entailment_check` with claim=your drafted answer "
+            "(or its key factual sentence) and evidence=the verbatim clause. "
+            "If the result is `contradiction`, revise your answer to match "
+            "the clause. If `neutral`, soften the answer or say the policy "
+            "does not clearly cover this case. Only keep a confident answer "
+            "when the result is `entailment`.\n"
+            "4. End your response with an 'Evidence' section showing the "
+            "verbatim clause UNCHANGED as a block quote plus its source file.\n"
+            "If `policy_clause_extract` returns NO_CLAUSE_FOUND, say explicitly "
+            "that no matching clause was found and do not fabricate one."
         ),
     )
     tech = create_react_agent(
@@ -157,18 +170,112 @@ Examples:
 """.strip()
 
 
+AGENT_DESCRIPTIONS = {
+    "product_agent": (
+        "Questions about products, catalog, specifications, prices, inventory, "
+        "buying decisions, stock availability, models, brands, features."
+    ),
+    "policy_agent": (
+        "Questions about return policy, refund, warranty, shipping policy, "
+        "FAQ, store rules, terms and conditions."
+    ),
+    "tech_agent": (
+        "Technical troubleshooting, repair, device setup, installation, bugs, "
+        "error messages, hardware or software support."
+    ),
+    "general_agent": (
+        "General conversation, broad knowledge, explanations, greetings, "
+        "off-topic or synthesis requests."
+    ),
+}
+
+
+def _cosine(a, b) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na == 0 or nb == 0:
+        return 0.0
+    return dot / (na * nb)
+
+
+@lru_cache(maxsize=1)
+def _agent_description_embeddings():
+    """Embed each agent's description once; reused across all requests."""
+    emb = get_embeddings()
+    labels = list(AGENT_DESCRIPTIONS.keys())
+    vectors = emb.embed_documents([AGENT_DESCRIPTIONS[k] for k in labels])
+    return labels, vectors
+
+
+def _ml_planner(query: str):
+    """Embedding-based intent classifier. Returns (selected_agents, info_str).
+
+    Rules:
+      - Always include the top-scoring agent.
+      - Also include any agent scoring within INTENT_MARGIN of the top.
+      - If the top score is below INTENT_MIN_CONFIDENCE, signal low confidence
+        (the caller may fall back to the LLM planner).
+    """
+    emb = get_embeddings()
+    q_vec = emb.embed_query(query)
+    labels, vectors = _agent_description_embeddings()
+    scores = [(label, _cosine(q_vec, v)) for label, v in zip(labels, vectors)]
+    scores.sort(key=lambda x: x[1], reverse=True)
+    top_label, top_score = scores[0]
+
+    selected = [top_label]
+    for label, score in scores[1:]:
+        if score >= top_score - settings.INTENT_MARGIN:
+            selected.append(label)
+
+    detail = ", ".join(f"{l}={s:.2f}" for l, s in scores)
+    low_confidence = top_score < settings.INTENT_MIN_CONFIDENCE
+    return selected, detail, low_confidence
+
+
+def _llm_planner(query: str):
+    resp = get_llm().invoke(
+        [SystemMessage(content=PLANNER_PROMPT), HumanMessage(content=query)]
+    )
+    return _normalize_agent_list(resp.content)
+
+
 def planner_node(state: AgentState) -> AgentState:
     query = state["query"]
-    try:
-        resp = get_llm().invoke(
-            [SystemMessage(content=PLANNER_PROMPT), HumanMessage(content=query)]
-        )
-        selected = _normalize_agent_list(resp.content)
-    except Exception:
-        selected = ["general_agent"]
+    log_parts = []
+
+    if settings.USE_ML_PLANNER:
+        try:
+            selected, detail, low_confidence = _ml_planner(query)
+            log_parts.append(f"ML planner scores: {detail}")
+            if low_confidence:
+                log_parts.append(
+                    "ML confidence below threshold -> falling back to LLM planner"
+                )
+                try:
+                    selected = _llm_planner(query)
+                except Exception:
+                    logger.exception("LLM planner fallback failed")
+                    selected = ["general_agent"]
+        except Exception:
+            logger.exception("ML planner failed; falling back to LLM planner")
+            try:
+                selected = _llm_planner(query)
+            except Exception:
+                logger.exception("LLM planner fallback failed")
+                selected = ["general_agent"]
+    else:
+        try:
+            selected = _llm_planner(query)
+        except Exception:
+            logger.exception("LLM planner failed")
+            selected = ["general_agent"]
+
+    log_parts.append(f"Planner selected: {', '.join(selected)}")
     return {
         "selected_agents": selected,
-        "debug_log": f"Planner selected: {', '.join(selected)}",
+        "debug_log": "\n".join(log_parts),
     }
 
 

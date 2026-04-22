@@ -19,6 +19,20 @@ class Settings:
         "EMBEDDING_MODEL", "sentence-transformers/all-mpnet-base-v2"
     )
 
+    RERANKER_MODEL: str = os.getenv(
+        "RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    )
+    NLI_MODEL: str = os.getenv(
+        "NLI_MODEL", "cross-encoder/nli-MiniLM2-L6-H768"
+    )
+    RERANK_ENABLED: bool = os.getenv("RERANK_ENABLED", "true").lower() == "true"
+    RERANK_CANDIDATES: int = int(os.getenv("RERANK_CANDIDATES", "20"))
+    RERANK_TOP_N: int = int(os.getenv("RERANK_TOP_N", "3"))
+
+    USE_ML_PLANNER: bool = os.getenv("USE_ML_PLANNER", "true").lower() == "true"
+    INTENT_MARGIN: float = float(os.getenv("INTENT_MARGIN", "0.08"))
+    INTENT_MIN_CONFIDENCE: float = float(os.getenv("INTENT_MIN_CONFIDENCE", "0.20"))
+
     SOURCE_DATA_DIR: Path = Path(
         os.getenv("SOURCE_DATA_DIR", str(BASE_DIR / "data" / "source"))
     )

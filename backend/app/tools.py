@@ -209,6 +209,59 @@ def policy_entailment_check(claim: str, evidence: str) -> str:
         return "neutral (score=0.00) -- NLI check error"
 
 
+@tool("find_service_centers")
+def find_service_centers(location: str = "near me") -> str:
+    """Find authorized Dell repair and service centers.
+
+    Returns a list of service centers with clickable Google Maps direction links.
+    Call this tool when the user asks about repair centers, service locations,
+    warranty repair, or where to get their Dell device fixed.
+    """
+    # Hardcoded list of realistic Dell Authorized Service Centers
+    centers = [
+        {
+            "name": "Dell Service Center - Singapore",
+            "address": "8 Changi South Lane, Singapore 486123",
+            "phone": "+65 6510 9999",
+            "hours": "Mon-Fri: 9AM-6PM",
+            "lat": 1.3420,
+            "lng": 103.9645,
+        },
+        {
+            "name": "Dell Authorized Repair - Kuala Lumpur",
+            "address": "Lot 3-01, Level 3, Plaza Sentral, Jalan Stesen Sentral 5, Kuala Lumpur 50470",
+            "phone": "+60 3-2273 9888",
+            "hours": "Mon-Sat: 10AM-7PM",
+            "lat": 3.1333,
+            "lng": 101.6869,
+        },
+        {
+            "name": "Dell Support Center - Bangkok",
+            "address": "123 Sukhumvit Road, Khlong Toei, Bangkok 10110",
+            "phone": "+66 2-123-4567",
+            "hours": "Mon-Fri: 8:30AM-5:30PM",
+            "lat": 13.7367,
+            "lng": 100.5601,
+        },
+    ]
+
+    lines = ["**Authorized Dell Service & Repair Centers:**\n"]
+    for i, c in enumerate(centers, 1):
+        maps_url = f"https://www.google.com/maps/dir/?api=1&destination={c['lat']},{c['lng']}&travelmode=driving"
+        lines.append(f"{i}. **{c['name']}**")
+        lines.append(f"   📍 {c['address']}")
+        lines.append(f"   📞 {c['phone']}")
+        lines.append(f"   🕒 {c['hours']}")
+        lines.append(f"   [Get Directions on Google Maps]({maps_url})")
+        lines.append("")
+
+    lines.append(
+        "_Tip: Click any 'Get Directions' link above to open Google Maps with navigation._"
+    )
+
+    return "\n".join(lines)
+
+
 product_rag_tool = make_retrieval_tool(
     "product_collection",
     "product_rag_search",

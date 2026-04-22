@@ -14,6 +14,7 @@ from .config import settings
 from .llm import get_embeddings, get_llm
 from .tools import (
     duckduckgo_search,
+    find_service_centers,
     general_rag_tool,
     policy_clause_extract,
     policy_entailment_check,
@@ -109,10 +110,14 @@ def _build_agents():
     )
     tech = create_react_agent(
         llm,
-        tools=[tech_rag_tool, duckduckgo_search],
+        tools=[tech_rag_tool, find_service_centers, duckduckgo_search],
         prompt=(
-            "You are the Tech Agent. Handle troubleshooting and technical "
-            "explanations. Use internal technical documents first. "
+            "You are the Tech Agent. Handle troubleshooting, technical "
+            "explanations, hardware repair, and service center questions. "
+            "Use internal technical documents first. "
+            "When the user asks about repair centers, service locations, "
+            "warranty repair shops, or where to get their Dell device fixed, "
+            "you MUST call the `find_service_centers` tool. "
             "Use DuckDuckGo when updated troubleshooting or external facts are "
             "needed. Give safe, step-by-step advice."
         ),

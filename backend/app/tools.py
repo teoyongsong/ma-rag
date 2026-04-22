@@ -1,6 +1,7 @@
 """RAG retrieval tools + DuckDuckGo search tool for specialist agents."""
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 
 from langchain_chroma import Chroma
@@ -8,6 +9,8 @@ from langchain_community.tools.ddg_search.tool import DuckDuckGoSearchRun
 from langchain_core.tools import tool
 
 from .llm import get_chroma_client, get_embeddings
+
+logger = logging.getLogger("app.tools")
 
 
 @lru_cache(maxsize=1)
@@ -33,8 +36,9 @@ def make_retrieval_tool(collection_name: str, tool_name: str, description: str):
                 src = d.metadata.get("source_file", "unknown")
                 parts.append(f"[{i}] Source: {src}\n{d.page_content}")
             return "\n\n".join(parts)
-        except Exception as e:
-            return f"Error retrieving documents: {e}"
+        except Exception:
+            logger.exception("Retrieval failed for %s", collection_name)
+            return "Internal retrieval error."
 
     retrieval_tool.description = description
     return retrieval_tool
@@ -45,8 +49,9 @@ def duckduckgo_search(query: str) -> str:
     """Search the web for recent or external information."""
     try:
         return _ddg().run(query)
-    except Exception as e:
-        return f"DuckDuckGo search error: {e}"
+    except Exception:
+        logger.exception("DuckDuckGo search failed")
+        return "Web search is temporarily unavailable."
 
 
 product_rag_tool = make_retrieval_tool(

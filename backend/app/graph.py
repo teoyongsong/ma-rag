@@ -1,6 +1,7 @@
 """LangGraph pipeline: planner -> specialist agents -> synthesizer."""
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 from typing import Dict, List, TypedDict
 
@@ -16,6 +17,31 @@ from .tools import (
     product_rag_tool,
     tech_rag_tool,
 )
+
+logger = logging.getLogger("app.graph")
+
+
+def _user_safe_error(exc: Exception) -> str:
+    """Return a short, non-leaky error message for the UI.
+
+    Raw upstream exceptions from the LLM provider can include organization
+    IDs, service-tier metadata, billing URLs, and occasionally request
+    headers. We log the full detail server-side and surface a classified
+    short message to the client.
+    """
+    text = str(exc).lower()
+    if "rate_limit" in text or "rate limit" in text or "429" in text:
+        return (
+            "The language model provider is currently rate-limiting requests. "
+            "Please try again in a few minutes."
+        )
+    if "invalid_api_key" in text or "authentication" in text or "401" in text:
+        return "The language model provider rejected the request credentials."
+    if "timeout" in text or "timed out" in text:
+        return "The language model provider timed out. Please try again."
+    if "connection" in text or "network" in text:
+        return "Could not reach the language model provider. Please try again."
+    return "The language model provider returned an unexpected error."
 
 VALID_AGENTS = ["product_agent", "policy_agent", "tech_agent", "general_agent"]
 
@@ -163,7 +189,8 @@ def run_selected_agents_node(state: AgentState) -> AgentState:
             result = agent.invoke({"messages": [HumanMessage(content=query)]})
             outputs[name] = _extract_final_text(result)
         except Exception as e:
-            outputs[name] = f"Error from {name}: {e}"
+            logger.exception("Agent %s failed", name)
+            outputs[name] = _user_safe_error(e)
         logs.append(f"{AGENT_LABELS.get(name, name)} contributed.")
 
     return {
@@ -212,8 +239,13 @@ Instructions:
             ]
         )
         final = resp.content.strip()
-    except Exception:
-        final = "\n\n".join(notes)
+    except Exception as e:
+        logger.exception("Synthesizer failed")
+        final = (
+            f"{_user_safe_error(e)}\n\n"
+            "Falling back to raw specialist outputs:\n\n"
+            + "\n\n".join(notes)
+        )
 
     return {
         "response": final,

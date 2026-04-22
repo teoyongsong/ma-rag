@@ -125,7 +125,11 @@ def chat(req: ChatRequest) -> ChatResponse:
     try:
         result = run_query(req.message)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("run_query failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Internal server error. See server logs for details.",
+        ) from e
 
     return ChatResponse(
         response=result["response"],

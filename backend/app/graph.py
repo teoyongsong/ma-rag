@@ -13,6 +13,7 @@ from .llm import get_llm
 from .tools import (
     duckduckgo_search,
     general_rag_tool,
+    policy_clause_extract,
     policy_rag_tool,
     product_rag_tool,
     tech_rag_tool,
@@ -76,12 +77,21 @@ def _build_agents():
     )
     policy = create_react_agent(
         llm,
-        tools=[policy_rag_tool, duckduckgo_search],
+        tools=[policy_rag_tool, policy_clause_extract, duckduckgo_search],
         prompt=(
             "You are the Policy Agent. Handle return rules, warranty, shipping, "
             "and FAQ. Prefer internal RAG search for company policy. "
             "Use DuckDuckGo only if current external info is required. "
-            "If the policy is not found internally, say so clearly."
+            "If the policy is not found internally, say so clearly.\n\n"
+            "IMPORTANT: After you have an answer, you MUST call the "
+            "`policy_clause_extract` tool with the user's question to pull the "
+            "EXACT verbatim clause from the policy documents. Then end your "
+            "response with an 'Evidence' section that shows that clause "
+            "unchanged (as a block quote) together with its source file, so "
+            "the user can see proof that the answer is correct. If the tool "
+            "returns NO_CLAUSE_FOUND, say explicitly that no matching clause "
+            "was found in the internal policy documents and do not fabricate "
+            "one."
         ),
     )
     tech = create_react_agent(
@@ -229,6 +239,10 @@ Instructions:
 4. If something is uncertain or missing, say so clearly.
 5. Do not mention internal chain-of-thought.
 6. When helpful, organize the answer with short sections or bullets.
+7. If any specialist included an "Evidence" section with a block-quoted
+   verbatim clause and its source, preserve that block quote EXACTLY as
+   written (do not paraphrase, shorten, or reformat it) and keep it under a
+   final "Evidence" heading so the user can see proof of the answer.
 """.strip()
 
     try:

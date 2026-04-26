@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 # Convenience launcher for the LangGraph Multi-Agent web app.
+
+# If invoked via `sh` (e.g. dash on Debian/Ubuntu) instead of bash, re-exec
+# with bash to support `set -o pipefail` and other bashisms.
+if [ -z "${BASH_VERSION:-}" ]; then
+  exec bash "$0" "$@"
+fi
+
 set -euo pipefail
 
 cd "$(dirname "$0")"

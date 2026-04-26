@@ -66,13 +66,12 @@
         <div class="mx-auto w-full max-w-3xl px-4 py-6 space-y-4" id="messages-inner">
           <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <p class="text-sm leading-relaxed text-slate-700 dark:text-slate-200">
-              Welcome! Ask a single question that can span
-              <span class="font-medium">products</span>,
-              <span class="font-medium">policies</span>,
-              <span class="font-medium">tech support</span>, or
-              <span class="font-medium">general knowledge</span>. The planner
-              will pick one or more specialist agents, each using RAG and
-              DuckDuckGo, and a synthesizer will merge the answers.
+              Welcome! This app uses a <strong>LangGraph multi-agent system</strong> with 
+              <strong>4 specialist agents</strong> (Product, Policy, Tech, General) and 
+              <strong>7 tools</strong> (4 RAG retrievers + clause extractor + NLI fact checker + 
+              service center locator + DuckDuckGo web search). 
+              The planner intelligently routes your question, each agent uses the right tools, 
+              and a synthesizer merges everything into one clear answer.
             </p>
             <div class="mt-3 flex flex-wrap gap-2" id="suggestions">
               <button class="suggestion rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700">

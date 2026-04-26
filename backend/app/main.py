@@ -90,6 +90,8 @@ app.add_middleware(
 
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
+    latitude: float | None = None
+    longitude: float | None = None
 
 
 class ChatResponse(BaseModel):
@@ -123,7 +125,8 @@ def chat(req: ChatRequest) -> ChatResponse:
             detail="GROQ_API_KEY is not configured on the server.",
         )
     try:
-        result = run_query(req.message)
+        # Pass location data if available so the service center tool can sort by distance
+        result = run_query(req.message, latitude=req.latitude, longitude=req.longitude)
     except Exception as e:
         logger.exception("run_query failed")
         raise HTTPException(

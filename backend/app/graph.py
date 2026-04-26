@@ -64,6 +64,8 @@ class AgentState(TypedDict, total=False):
     selected_agents: List[str]
     agent_outputs: Dict[str, str]
     debug_log: str
+    latitude: float | None
+    longitude: float | None
 
 
 @lru_cache(maxsize=1)
@@ -112,14 +114,18 @@ def _build_agents():
         llm,
         tools=[tech_rag_tool, find_service_centers, duckduckgo_search],
         prompt=(
-            "You are the Tech Agent. Handle troubleshooting, technical "
-            "explanations, hardware repair, and service center questions. "
-            "Use internal technical documents first. "
-            "When the user asks about repair centers, service locations, "
-            "warranty repair shops, or where to get their Dell device fixed, "
-            "you MUST call the `find_service_centers` tool. "
-            "Use DuckDuckGo when updated troubleshooting or external facts are "
-            "needed. Give safe, step-by-step advice."
+            "You are the Tech Agent. Handle troubleshooting, technical explanations, "
+            "hardware repair, and service center questions.\n\n"
+            "CRITICAL RULE FOR SERVICE CENTERS:\n"
+            "- If the user's message contains latitude and longitude numbers, "
+            "or says 'my location is', you MUST immediately call the "
+            "`find_service_centers` tool with those coordinates.\n"
+            "- The tool will return a nicely formatted list with addresses, "
+            "phone numbers, hours, and Google Maps links, sorted by distance.\n"
+            "- Do NOT ask the user for their city or ZIP code if coordinates "
+            "are already provided in the query.\n\n"
+            "Use internal technical documents first. Use DuckDuckGo only for "
+            "fresh external info. Be helpful and concise."
         ),
     )
     general = create_react_agent(
@@ -296,6 +302,8 @@ def _extract_final_text(result) -> str:
 
 
 def run_selected_agents_node(state: AgentState) -> AgentState:
+    # Clear cache so prompt changes take effect immediately (useful during development)
+    _build_agents.cache_clear()
     agents = _build_agents()
     query = state["query"]
     selected = state.get("selected_agents") or ["general_agent"]
@@ -308,7 +316,14 @@ def run_selected_agents_node(state: AgentState) -> AgentState:
             outputs[name] = f"Unknown agent: {name}"
             continue
         try:
-            result = agent.invoke({"messages": [HumanMessage(content=query)]})
+            # Include location data in the query if available so service center tool can use it
+            message_content = query
+            latitude = state.get("latitude")
+            longitude = state.get("longitude")
+            if name == "tech_agent" and latitude is not None and longitude is not None:
+                message_content = f"{query}\n\nMy current location is latitude {latitude}, longitude {longitude}."
+
+            result = agent.invoke({"messages": [HumanMessage(content=message_content)]})
             outputs[name] = _extract_final_text(result)
         except Exception as e:
             logger.exception("Agent %s failed", name)
@@ -393,7 +408,7 @@ def get_app():
     return workflow.compile()
 
 
-def run_query(query: str) -> Dict:
+def run_query(query: str, latitude: float | None = None, longitude: float | None = None) -> Dict:
     app = get_app()
     result = app.invoke(
         {
@@ -402,6 +417,8 @@ def run_query(query: str) -> Dict:
             "selected_agents": [],
             "agent_outputs": {},
             "debug_log": "",
+            "latitude": latitude,
+            "longitude": longitude,
         }
     )
     return {

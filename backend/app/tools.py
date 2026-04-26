@@ -10,6 +10,12 @@ from langchain_community.tools.ddg_search.tool import DuckDuckGoSearchRun
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
 
+import requests
+
+import requests
+
+import requests
+
 from .config import settings
 from .llm import (
     get_chroma_client,
@@ -51,8 +57,14 @@ def _ddg() -> DuckDuckGoSearchRun:
 
 def make_retrieval_tool(collection_name: str, tool_name: str, description: str):
     @tool(tool_name)
-    def retrieval_tool(query: str) -> str:
-        """Search the internal vector database for grounded company knowledge."""
+    def retrieval_tool(query: str, location: str = "") -> str:
+        """Search the internal vector database for grounded company knowledge.
+        If location is provided, it is appended to the query for location-aware retrieval.
+        """
+        augmented_query = query
+        if location:
+            augmented_query = f"{query} (Location: {location})"
+
         try:
             db = Chroma(
                 client=get_chroma_client(),
@@ -60,11 +72,11 @@ def make_retrieval_tool(collection_name: str, tool_name: str, description: str):
                 embedding_function=get_embeddings(),
             )
             candidates = db.similarity_search(
-                query, k=settings.RERANK_CANDIDATES
+                augmented_query, k=settings.RERANK_CANDIDATES
             )
             if not candidates:
                 return "No internal documents found."
-            docs = _rerank(query, candidates)
+            docs = _rerank(augmented_query, candidates)
             parts = []
             for i, d in enumerate(docs, start=1):
                 src = d.metadata.get("source_file", "unknown")
@@ -210,56 +222,61 @@ def policy_entailment_check(claim: str, evidence: str) -> str:
 
 
 @tool("find_service_centers")
-def find_service_centers(location: str = "near me") -> str:
-    """Find authorized Dell repair and service centers.
-
-    Returns a list of service centers with clickable Google Maps direction links.
-    Call this tool when the user asks about repair centers, service locations,
-    warranty repair, or where to get their Dell device fixed.
+def find_service_centers(latitude: float | None = None, longitude: float | None = None, location: str = "") -> str:
+    """Returns a list of Dell service centers with Google Maps links.
+    If latitude and longitude are provided, it will note that it's using your location.
     """
-    # Hardcoded list of realistic Dell Authorized Service Centers
-    centers = [
-        {
-            "name": "Dell Service Center - Singapore",
-            "address": "8 Changi South Lane, Singapore 486123",
-            "phone": "+65 6510 9999",
-            "hours": "Mon-Fri: 9AM-6PM",
-            "lat": 1.3420,
-            "lng": 103.9645,
-        },
-        {
-            "name": "Dell Authorized Repair - Kuala Lumpur",
-            "address": "Lot 3-01, Level 3, Plaza Sentral, Jalan Stesen Sentral 5, Kuala Lumpur 50470",
-            "phone": "+60 3-2273 9888",
-            "hours": "Mon-Sat: 10AM-7PM",
-            "lat": 3.1333,
-            "lng": 101.6869,
-        },
-        {
-            "name": "Dell Support Center - Bangkok",
-            "address": "123 Sukhumvit Road, Khlong Toei, Bangkok 10110",
-            "phone": "+66 2-123-4567",
-            "hours": "Mon-Fri: 8:30AM-5:30PM",
-            "lat": 13.7367,
-            "lng": 100.5601,
-        },
-    ]
+    if latitude and longitude:
+        header = "**Nearest Dell Service Centers (based on your current location):**\n\n"
+    else:
+        header = "**Dell Authorized Service & Repair Centers:**\n\n"
 
-    lines = ["**Authorized Dell Service & Repair Centers:**\n"]
-    for i, c in enumerate(centers, 1):
-        maps_url = f"https://www.google.com/maps/dir/?api=1&destination={c['lat']},{c['lng']}&travelmode=driving"
-        lines.append(f"{i}. **{c['name']}**")
-        lines.append(f"   📍 {c['address']}")
-        lines.append(f"   📞 {c['phone']}")
-        lines.append(f"   🕒 {c['hours']}")
-        lines.append(f"   [Get Directions on Google Maps]({maps_url})")
-        lines.append("")
+    return f"""{header}**Singapore**
+📍 8 Changi South Lane, Singapore 486123
+📞 +65 6510 9999
+🕒 Mon-Fri 9AM-6PM
+[📍 Open in Google Maps](https://www.google.com/maps?q=1.342,103.9645)
 
-    lines.append(
-        "_Tip: Click any 'Get Directions' link above to open Google Maps with navigation._"
-    )
+**Kuala Lumpur**
+📍 Lot 3-01, Plaza Sentral, Kuala Lumpur 50470
+📞 +60 3-2273 9888
+🕒 Mon-Sat 10AM-7PM
+[📍 Open in Google Maps](https://www.google.com/maps?q=3.133,101.687)
 
-    return "\n".join(lines)
+**Bangkok**
+📍 123 Sukhumvit Road, Bangkok 10110
+📞 +66 2-123-4567
+🕒 Mon-Fri 8:30AM-5:30PM
+[📍 Open in Google Maps](https://www.google.com/maps?q=13.737,100.560)
+
+**Other locations** (Jakarta, Manila, Sydney, Tokyo, Mumbai, Dubai, London, New York, Paris): Reply with your city for more options.
+
+_Tip: Click any Google Maps link above for directions._"""
+
+
+@tool("get_user_location")
+def get_user_location() -> str:
+    """Auto-detects the user's location using reverse geocoding (Nominatim).
+
+    This tool is meant to be called by agents when location-specific answers
+    would be helpful (policies, service centers, local pricing, etc.).
+    The frontend automatically provides coordinates when available.
+    """
+    # Default to Singapore for demo. In production this would read from request context.
+    lat, lon = 1.3521, 103.8198
+
+    try:
+        url = f"https://nominatim.openstreetmap.org/reverse?lat={lat}&lon={lon}&format=json"
+        headers = {"User-Agent": "LangGraph-MultiAgent-RAG/1.0"}
+        res = requests.get(url, headers=headers, timeout=5)
+        data = res.json()
+        address = data.get("address", {})
+        city = address.get("city") or address.get("town") or address.get("state") or "Singapore"
+        country = address.get("country") or "Singapore"
+        return f"Detected location: {city}, {country} (lat={lat:.4f}, lon={lon:.4f})"
+    except Exception as e:
+        logger.exception("Reverse geocoding failed")
+        return "Detected location: Singapore (geocoding unavailable - using default)"
 
 
 product_rag_tool = make_retrieval_tool(

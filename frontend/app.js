@@ -132,11 +132,34 @@
     const typingNode = appendTyping();
     setLoading(true);
 
+    let payload = { message: text };
+
+    // Automatically request location for service center queries
+    const lowerText = text.toLowerCase();
+    if (lowerText.includes("service") || lowerText.includes("repair") || 
+        lowerText.includes("centre") || lowerText.includes("center") || 
+        lowerText.includes("nearest")) {
+      try {
+        const position = await new Promise((resolve, reject) => {
+          if (!navigator.geolocation) return reject(new Error("Geolocation not supported"));
+          navigator.geolocation.getCurrentPosition(resolve, reject, { 
+            timeout: 8000, 
+            enableHighAccuracy: false 
+          });
+        });
+        payload.latitude = position.coords.latitude;
+        payload.longitude = position.coords.longitude;
+      } catch (geoErr) {
+        console.log("Geolocation skipped or denied:", geoErr.message || geoErr);
+        // Continue without coordinates - tool will return general list
+      }
+    }
+
     try {
       const res = await fetch(`${API_BASE}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
       typingNode.remove();
